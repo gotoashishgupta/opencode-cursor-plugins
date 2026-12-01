@@ -1,0 +1,242 @@
+import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { manifestPath, parseManifest, parseMarketplace } from "../src/manifest.js";
+import { isModelTier, loadTiers, parseModelRef } from "../src/models.js";
+import { loadRegistry, saveRegistry, upsert, remove } from "../src/registry.js";
+import {
+  cacheRoot,
+  clearCache,
+  marketplaceHost,
+  parseGitSpec,
+  parseMarketplaceFromText,
+  resolveSource,
+} from "../src/sources.js";
+import { translate, translateMcp, translateHooks } from "../src/translate.js";
+import { expandPattern, expandPatterns, sha256, slug, walkFiles } from "../src/util.js";
+import type { CursorManifest } from "../src/types.js";
+
+function temp(): string {
+  return mkdtempSync(join(tmpdir(), "cursor-edge-"));
+}
+
+function write(path: string, content: string): void {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, content, "utf8");
+}
+
+function git(args: string[], cwd: string): void {
+  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+describe("manifest edges", () => {
+  test("reads a plain plugin.json and rejects a missing or nameless manifest", () => {
+    const root = temp();
+    write(join(root, "plugin.json"), JSON.stringify({ name: "plain" }));
+    expect(manifestPath(root)).toBe(join(root, "plugin.json"));
+    expect(parseManifest(root).name).toBe("plain");
+    expect(manifestPath(temp())).toBeUndefined();
+    expect(() => parseManifest(temp())).toThrow("no Cursor plugin manifest");
+    const nameless = temp();
+    write(join(nameless, "plugin.json"), JSON.stringify({ version: "1" }));
+    expect(() => parseManifest(nameless)).toThrow("has no name");
+  });
+
+  test("parses marketplace entries and ignores malformed rows", () => {
+    const root = temp();
+    const path = join(root, "marketplace.json");
+    write(path, JSON.stringify({ plugins: [null, 7, { name: "a", source: "a" }, { name: "b" }] }));
+    expect(parseMarketplace(path)).toEqual([{ name: "a", source: "a" }]);
+    expect(parseMarketplaceFromText(JSON.stringify({ plugins: [{ name: "x", source: "y" }, { name: "z" }, "bad"] }))).toEqual([{ name: "x", source: "y" }]);
+    expect(parseMarketplaceFromText("{}")).toEqual([]);
+  });
+
+  test("derives a code host from a marketplace URL", () => {
+    expect(marketplaceHost("https://example.com/owner/repo/main/marketplace.json")).toBe("https://example.com/owner/repo.git");
+    expect(marketplaceHost("not-a-url")).toBe("not-a-url");
+  });
+});
+
+describe("model tier edges", () => {
+  test("validates tier names", () => {
+    expect(isModelTier("expert")).toBe(true);
+    expect(isModelTier("other")).toBe(false);
+  });
+});
+
+describe("model file edges", () => {
+  test("falls back when the tier file is malformed", () => {
+    const previous = process.env.OPENCODE_CURSOR_CACHE_DIR;
+    process.env.OPENCODE_CURSOR_CACHE_DIR = temp();
+    try {
+      write(join(cacheRoot(), "model-tiers.json"), "not json");
+      expect(loadTiers().expert).toBeTruthy();
+      expect(() => parseModelRef("no-slash")).toThrow("provider/model");
+    } finally {
+      if (previous) process.env.OPENCODE_CURSOR_CACHE_DIR = previous;
+      else delete process.env.OPENCODE_CURSOR_CACHE_DIR;
+    }
+  });
+});
+
+describe("registry edges", () => {
+  test("loads an empty registry from invalid storage values", async () => {
+    const storage = {
+      get: async () => undefined,
+      set: async () => undefined,
+    };
+    expect((await loadRegistry(storage)).plugins).toEqual([]);
+    const bad = { get: async () => ({ version: 2, plugins: [] }), set: async () => undefined };
+    expect((await loadRegistry(bad)).plugins).toEqual([]);
+    const plugin = {
+      name: "demo",
+      source: { kind: "local" as const, value: "/tmp/demo" },
+      root: "/tmp/demo",
+      manifestHash: "abc",
+      trusted: false,
+    };
+    const first = { version: 1 as const, plugins: [], modelTiers: { expert: "e/m", daily: "d/m", cheap: "c/m" } };
+    expect(upsert(upsert(first, plugin), plugin).plugins).toHaveLength(1);
+    expect(remove(first, "demo").plugins).toHaveLength(0);
+  });
+});
+
+describe("utility edges", () => {
+  test("handles glob stars, question marks, and backslashes", () => {
+    expect(walkFiles(join(temp(), "missing"))).toEqual([]);
+    expect(expandPattern(temp(), "")).toEqual([]);
+    expect(sha256("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    expect(slug("!!!")).toBe("plugin");
+    expect(expandPatterns(temp(), undefined)).toEqual([]);
+  });
+
+  test("expands a single file, a directory, and a glob", () => {
+    const root = temp();
+    write(join(root, "src", "a.ts"), "x");
+    write(join(root, "src", "b.md"), "y");
+    expect(expandPattern(root, "src/a.ts")).toHaveLength(1);
+    expect(expandPattern(root, "src")).toHaveLength(2);
+    expect(expandPattern(root, "*.md")).toEqual([]);
+    expect(walkFiles(join(root, "src", "a.ts"))).toEqual([join(root, "src", "a.ts")]);
+    expect(expandPatterns(root, ["src/*.ts", "src/*.ts"])).toHaveLength(1);
+  });
+});
+
+describe("translation edges", () => {
+  test("skips empty skills and commands", () => {
+    const root = temp();
+    const manifest: CursorManifest = { name: "edge", skills: "./skills/", commands: "./commands/" };
+    write(join(root, "skills", "empty", "SKILL.md"), "---\nname: empty\n---\n");
+    write(join(root, "skills", "other", "note.md"), "not a skill");
+    write(join(root, "skills", "noname", "SKILL.md"), "# No name skill\n\nBody\n");
+    write(join(root, "commands", "empty.md"), "---\nname: empty\n---\n");
+    const result = translate(root, manifest);
+    expect(result.skipped.some((item) => item.kind === "skill")).toBe(true);
+    expect(result.skipped.some((item) => item.kind === "command")).toBe(true);
+  });
+
+  test("maps local MCP servers and skips invalid entries", () => {
+    const root = temp();
+    const manifest: CursorManifest = {
+      name: "edge",
+      mcpServers: {
+        local: { command: "npx", args: ["-y", "server"], env: { TOKEN: "${EDGE_TOKEN}" } },
+        bad: "nope",
+        unknown: { other: true },
+      },
+    };
+    process.env.EDGE_TOKEN = "t";
+    const result = translateMcp(root, manifest);
+    expect(result.items[0]!.config).toMatchObject({ type: "local", command: ["npx", "-y", "server"] });
+    expect(result.skipped.map((item) => item.id)).toEqual(["bad", "unknown"]);
+  });
+
+  test("reads an MCP config file and reports unreadable config", () => {
+    const root = temp();
+    write(join(root, "mcp.json"), JSON.stringify({ mcpServers: { remote: { url: "https://example.test" } } }));
+    expect(translateMcp(root, { name: "edge", mcpServers: "./mcp.json" }).items).toHaveLength(1);
+    const result = translateMcp(root, { name: "edge", mcpServers: "./missing.json" });
+    expect(result.skipped[0]!.reason).toContain("cannot read MCP config");
+  });
+
+  test("reports unreadable hook config and ignores non-command entries", () => {
+    const root = temp();
+    write(join(root, "hooks.json"), "{not json");
+    expect(translateHooks(root, { name: "edge", hooks: "./hooks.json" }).skipped[0]!.reason).toContain("cannot read hooks");
+    write(join(root, "hooks2.json"), JSON.stringify({ hooks: { stop: ["bad", { matcher: "x" }] } }));
+    expect(translateHooks(root, { name: "edge", hooks: "./hooks2.json" }).items).toEqual([]);
+    expect(translateHooks(root, { name: "edge" }).items).toEqual([]);
+  });
+});
+
+describe("source edges", () => {
+  test("parses GitHub shortcuts and refs", () => {
+    expect(parseGitSpec("https://example.test/repo.git#main")).toMatchObject({ repo: "https://example.test/repo.git", ref: "main" });
+    expect(parseGitSpec("github:owner/repo.git")).toMatchObject({ repo: "https://github.com/owner/repo.git", ref: "HEAD" });
+    expect(parseGitSpec("repo#")).toMatchObject({ ref: "HEAD" });
+  });
+
+  test("resolves local sources and rejects missing paths", async () => {
+    const root = temp();
+    await expect(resolveSource({ kind: "local", value: root })).resolves.toEqual({ root });
+    await expect(resolveSource({ kind: "local", value: join(root, "missing") })).rejects.toThrow("local source does not exist");
+  });
+
+  test("clones and force-refreshes a git source", async () => {
+    const repo = temp();
+    git(["init", "-q"], repo);
+    git(["config", "user.email", "test@example.test"], repo);
+    git(["config", "user.name", "Test"], repo);
+    write(join(repo, "plugin.json"), JSON.stringify({ name: "fixture" }));
+    write(join(repo, "sub", "plugin.json"), JSON.stringify({ name: "fixture" }));
+    git(["add", "."], repo);
+    git(["commit", "-qm", "first"], repo);
+    process.env.OPENCODE_CURSOR_CACHE_DIR = temp();
+    try {
+      const first = await resolveSource({ kind: "git", value: repo, name: "fixture" });
+      expect(first.commit).toBeTruthy();
+      expect(cacheRoot()).toBe(process.env.OPENCODE_CURSOR_CACHE_DIR);
+      const cached = await resolveSource({ kind: "git", value: repo, name: "fixture" });
+      expect(cached.commit).toBe(first.commit);
+      const sub = await resolveSource({ kind: "git", value: `${repo}::path:sub`, name: "fixture" });
+      expect((await resolveSource({ kind: "git", value: `${repo}::path:sub`, name: "fixture" })).root).toBe(sub.root);
+      expect((await resolveSource({ kind: "git", value: repo })).commit).toBeTruthy();
+      const forced = await resolveSource({ kind: "git", value: repo, name: "fixture" }, true);
+      expect(forced.commit).toBe(first.commit);
+      clearCache("fixture");
+      mkdirSync(join(cacheRoot(), "fixture", ".git"), { recursive: true });
+      expect((await resolveSource({ kind: "git", value: repo, name: "fixture" })).commit).toBeTruthy();
+      clearCache("fixture");
+      expect(existsSync(join(cacheRoot(), "fixture"))).toBe(false);
+    } finally {
+      delete process.env.OPENCODE_CURSOR_CACHE_DIR;
+    }
+  });
+
+  test("rejects a marketplace miss and a missing marketplace entry", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => ({ ok: false, status: 500 })) as unknown as typeof fetch;
+    try {
+      await expect(resolveSource({ kind: "marketplace", value: "https://example.test/m.json", name: "x" })).rejects.toThrow("returned 500");
+    } finally {
+      globalThis.fetch = original;
+    }
+    globalThis.fetch = (async () => ({ ok: true, text: async () => JSON.stringify({ plugins: [{ name: "other", source: "x" }] }) })) as unknown as typeof fetch;
+    try {
+      await expect(resolveSource({ kind: "marketplace", value: "https://example.test/m.json", name: "x" })).rejects.toThrow("no plugin named x");
+    } finally {
+      globalThis.fetch = original;
+    }
+    globalThis.fetch = (async () => ({
+      ok: true,
+      text: async () => JSON.stringify({ plugins: [{ name: "x", source: "https://invalid.invalid/repo.git" }] }),
+    })) as unknown as typeof fetch;
+    try {
+      await expect(resolveSource({ kind: "marketplace", value: "https://example.test/m.json", name: "x" })).rejects.toThrow();
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});

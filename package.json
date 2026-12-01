@@ -1,0 +1,45 @@
+{
+  "name": "opencode-cursor-plugins",
+  "version": "0.1.0",
+  "description": "Install Cursor plugins as first-class OpenCode skills, agents, commands, rules, MCP servers, and hooks.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gotoashishgupta/opencode-cursor-plugins.git"
+  },
+  "keywords": [
+    "opencode",
+    "cursor",
+    "plugins",
+    "agent-skills",
+    "mcp"
+  ],
+  "engines": {
+    "bun": ">=1.3.0"
+  },
+  "files": [
+    "src",
+    "scripts",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "VERSION"
+  ],
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.4.3"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2",
+    "bun-types": "^1.3.0"
+  },
+  "scripts": {
+    "test": "bun test",
+    "test:coverage": "node scripts/check-coverage.mjs",
+    "typecheck": "tsc --noEmit",
+    "check": "bun run test:coverage && bun run typecheck"
+  }
+}

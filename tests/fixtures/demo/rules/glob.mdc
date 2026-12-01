@@ -1,0 +1,6 @@
+---
+description: TypeScript switch rule
+globs: **/*.ts, src/**/*.tsx
+---
+
+Use exhaustive switches for TypeScript unions.
