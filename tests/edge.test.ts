@@ -10,6 +10,7 @@ import {
   cacheRoot,
   clearCache,
   marketplaceHost,
+  marketplaceSpec,
   parseGitSpec,
   parseMarketplaceFromText,
   resolveSource,
@@ -51,6 +52,19 @@ describe("manifest edges", () => {
     expect(parseMarketplace(path)).toEqual([{ name: "a", source: "a" }]);
     expect(parseMarketplaceFromText(JSON.stringify({ plugins: [{ name: "x", source: "y" }, { name: "z" }, "bad"] }))).toEqual([{ name: "x", source: "y" }]);
     expect(parseMarketplaceFromText("{}")).toEqual([]);
+  });
+
+  test("builds a git spec for marketplace entries", () => {
+    expect(marketplaceSpec({ name: "pstack", source: "pstack" }, { kind: "marketplace", value: "cursor", name: "pstack" }, "https://raw.githubusercontent.com/cursor/plugins/main/.cursor-plugin/marketplace.json")).toMatchObject({
+      repo: "https://github.com/cursor/plugins.git",
+      ref: "HEAD",
+      subdir: "pstack",
+    });
+    expect(marketplaceSpec({ name: "pstack", source: "pstack" }, { kind: "marketplace", value: "cursor", name: "pstack", ref: "v1" }, "https://raw.githubusercontent.com/cursor/plugins/main/.cursor-plugin/marketplace.json").ref).toBe("v1");
+    expect(marketplaceSpec({ name: "x", source: "https://example.test/x.git" }, { kind: "marketplace", value: "cursor", name: "x" }, "https://raw.githubusercontent.com/cursor/plugins/main/.cursor-plugin/marketplace.json")).toMatchObject({
+      repo: "https://example.test/x.git",
+      ref: "HEAD",
+    });
   });
 
   test("derives a code host from a marketplace URL", () => {

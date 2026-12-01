@@ -20,7 +20,7 @@ function git(args: string[], cwd?: string): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-interface GitSpec {
+export interface GitSpec {
   readonly repo: string;
   readonly ref: string;
   readonly subdir?: string;
@@ -96,11 +96,20 @@ export async function resolveSource(source: PluginSource, force = false): Promis
   const entries = parseMarketplaceFromText(text);
   const entry = entries.find((item) => item.name === source.name);
   if (!entry) throw new Error(`marketplace has no plugin named ${source.name ?? "(missing)"}`);
+  return cloneToCache(marketplaceSpec(entry, source, marketplaceUrl), entry.name, force);
+}
+
+export function marketplaceSpec(
+  entry: { name: string; source: string },
+  source: PluginSource,
+  marketplaceUrl: string,
+): GitSpec {
+  if (/^https?:\/\//.test(entry.source)) {
+    return { repo: entry.source.replace(/\.git$/, "") + ".git", ref: source.ref || "HEAD", subdir: undefined };
+  }
   const repo = marketplaceUrl === DEFAULT_MARKETPLACE ? "https://github.com/cursor/plugins.git" : marketplaceHost(marketplaceUrl);
-  const spec: GitSpec = /^https?:\/\//.test(entry.source)
-    ? { repo: entry.source.replace(/\.git$/, "") + ".git", ref: source.ref || "HEAD", subdir: undefined }
-    : parseGitSpec(`github:cursor/plugins${source.ref ? `#${source.ref}` : ""}::path:${entry.source}`);
-  return cloneToCache({ ...spec, repo }, entry.name, force);
+  const spec = parseGitSpec(`github:cursor/plugins${source.ref ? `#${source.ref}` : ""}::path:${entry.source}`);
+  return { ...spec, repo };
 }
 
 export function parseMarketplaceFromText(text: string): { name: string; source: string }[] {

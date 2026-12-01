@@ -133,6 +133,7 @@ describe("model tiers", () => {
     expect(tierForCursorModel("claude-opus-5-5-high-fast")).toBe("daily");
     expect(tierForCursorModel("claude-haiku-4-5")).toBe("cheap");
     expect(tierForCursorModel(undefined)).toBe("daily");
+    expect(tierForCursorModel("unknown-model")).toBe("daily");
   });
 
   test("normalizes an incomplete tier map", () => {
