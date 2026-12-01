@@ -4,7 +4,13 @@ An OpenCode plugin that installs Cursor plugins as first-class OpenCode parts. I
 
 ## Install
 
-Add the plugin directory to `~/.config/opencode/opencode.json`.
+After a tagged release is published, install the plugin from npm.
+
+```
+opencode plugin add opencode-cursor-plugins
+```
+
+For a local checkout, add the plugin directory to `~/.config/opencode/opencode.json`.
 
 ```jsonc
 {
@@ -64,7 +70,11 @@ For pstack, the plugin registers the three entry commands `poteto-mode`, `setup-
 
 ## Limits
 
-Plugin variables are not mapped. Cursor command files have no sample in the Cursor marketplace repository, so that parser handles the common Markdown template form. Hook event fidelity is approximate because OpenCode and Cursor use different hook contracts. Cursor model slugs are omitted; use OpenCode role configuration instead.
+Plugin variables are not mapped. Cursor command files have no sample in the Cursor marketplace repository, so that parser handles the common Markdown template form. Hook event fidelity is approximate because OpenCode and Cursor use different hook contracts.
+
+## Release
+
+Push a tag that starts with `v`, such as `v0.1.0`. The release workflow runs the check gate, publishes the package to npm with provenance, and creates the GitHub release. The repository needs an `NPM_TOKEN` secret. Publishing from `main` requires a tag, so an ordinary push to `main` only runs CI.
 
 ## Development
 

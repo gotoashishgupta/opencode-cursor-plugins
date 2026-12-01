@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file. The format follows Keep a Changelog.
 
+## Unreleased
+
+### Added
+
+- Tag-triggered release workflow that runs the check gate, publishes to npm with provenance, and creates a GitHub release.
+- npm install instructions in the README.
+
 ## 0.1.0 - 2026-12-18
 
 ### Added
