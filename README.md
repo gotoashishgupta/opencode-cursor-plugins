@@ -74,7 +74,7 @@ Plugin variables are not mapped. Cursor command files have no sample in the Curs
 
 ## Release
 
-Push a tag that starts with `v`, such as `v0.1.0`. The release workflow runs the check gate, publishes the package to npm with provenance, and creates the GitHub release. The repository needs an `NPM_TOKEN` secret. Publishing from `main` requires a tag, so an ordinary push to `main` only runs CI.
+Push a tag that starts with `v`, such as `v0.1.0`. The release workflow runs the check gate, publishes the package to npm with OIDC trusted publishing, and creates the GitHub release. No npm token is stored in GitHub. The trusted publisher must be configured on npmjs.com for this repository and `release.yml` with direct publish allowed. Publishing from `main` requires a tag, so an ordinary push to `main` only runs CI.
 
 ## Development
 
