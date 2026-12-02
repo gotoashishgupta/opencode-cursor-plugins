@@ -33,16 +33,33 @@ export function parseFrontmatter(text: string): Frontmatter {
   return { data, body };
 }
 
-export function walkFiles(root: string): string[] {
-  if (!existsSync(root)) return [];
-  if (!statSync(root).isDirectory()) return [root];
-  const out: string[] = [];
-  for (const name of readdirSync(root).sort()) {
-    if (name === "node_modules" || name === ".git") continue;
-    const path = join(root, name);
-    if (statSync(path).isDirectory()) out.push(...walkFiles(path));
-    else out.push(path);
+function visit(path: string, out: string[]): void {
+  let isDirectory: boolean;
+  try {
+    isDirectory = statSync(path).isDirectory();
+  } catch {
+    // Dangling symlink, vanished entry, or unreadable path: skip it instead of failing the walk.
+    return;
   }
+  if (!isDirectory) {
+    out.push(path);
+    return;
+  }
+  let names: string[];
+  try {
+    names = readdirSync(path).sort();
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (name === "node_modules" || name === ".git") continue;
+    visit(join(path, name), out);
+  }
+}
+
+export function walkFiles(root: string): string[] {
+  const out: string[] = [];
+  visit(root, out);
   return out;
 }
 
@@ -78,8 +95,8 @@ export function matchesGlob(path: string, pattern: string): boolean {
 export function expandPattern(root: string, pattern: string): string[] {
   if (!pattern) return [];
   const target = resolve(root, pattern);
-  if (existsSync(target) && statSync(target).isDirectory()) return walkFiles(target);
-  if (existsSync(target)) return [target];
+  const direct = walkFiles(target);
+  if (direct.length > 0 || existsSync(target)) return direct;
   const matcher = globToRegex(pattern.replace(/^\.\//, ""));
   return walkFiles(root).filter((path) => matcher.test(relative(root, path).replace(/\\/g, "/")));
 }

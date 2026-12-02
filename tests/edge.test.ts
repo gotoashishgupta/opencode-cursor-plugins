@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { manifestPath, parseManifest, parseMarketplace } from "../src/manifest.js";
@@ -135,6 +135,28 @@ describe("utility edges", () => {
     expect(expandPattern(root, "*.md")).toEqual([]);
     expect(walkFiles(join(root, "src", "a.ts"))).toEqual([join(root, "src", "a.ts")]);
     expect(expandPatterns(root, ["src/*.ts", "src/*.ts"])).toHaveLength(1);
+  });
+
+  test("walks past entries it cannot stat, such as a dangling symlink", () => {
+    const root = temp();
+    write(join(root, "keep.md"), "x");
+    symlinkSync(join(root, "gone"), join(root, "dangling"));
+    expect(walkFiles(root)).toEqual([join(root, "keep.md")]);
+    expect(walkFiles(join(root, "dangling"))).toEqual([]);
+    expect(expandPattern(root, "dangling")).toEqual([]);
+  });
+
+  test("skips a directory it cannot read", () => {
+    const root = temp();
+    const locked = join(root, "locked");
+    write(join(locked, "inner.md"), "x");
+    write(join(root, "keep.md"), "y");
+    chmodSync(locked, 0o000);
+    try {
+      expect(walkFiles(root)).toEqual([join(root, "keep.md")]);
+    } finally {
+      chmodSync(locked, 0o700);
+    }
   });
 });
 
