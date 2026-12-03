@@ -5,13 +5,26 @@ import { resolveSource, clearCache } from "./sources.js";
 import { translate, manifestFingerprint } from "./translate.js";
 import { loadRegistry, saveRegistry, upsert, remove } from "./registry.js";
 import { registerHooks } from "./hooks.js";
-import { adapterText, entryCommands } from "./adapters.js";
-import { tierForCursorModel, isModelTier, parseModelRef, MODEL_TIERS, loadTiers, saveTiers } from "./models.js";
-import { walkFiles } from "./util.js";
-import { selectRules, type RuleForContext } from "./rules.js";
+import { adapterText } from "./adapters.js";
+import {
+  USAGE,
+  commandNames,
+  constrainEcho,
+  createEchoQueue,
+  deliver,
+  modelTierText,
+  parseCommandArgs,
+  renderReport,
+} from "./commands.js";
+import { tierForCursorModel, isModelTier, parseModelRef, loadTiers, saveTiers } from "./models.js";
+import { scanFiles } from "./util.js";
+import { selectRules, needsFileList, type RuleForContext } from "./rules.js";
 import type { AgentFile, CursorManifest, InstalledPlugin, PluginSource, Registry, SkippedItem, Translation } from "./types.js";
 
 type Ctx = any;
+
+/** Upper bound for the synchronous workspace scan used to activate glob rules. */
+const RULE_SCAN_LIMIT = 20_000;
 
 interface Loaded {
   readonly installed: InstalledPlugin;
@@ -24,7 +37,6 @@ interface State {
   skipped: SkippedItem[];
   owned: { skills: Set<string>; agents: Set<string>; commands: Set<string>; mcp: Set<string> };
   rules: RuleForContext[];
-  report: string;
 }
 
 function parseSourceInput(input: string): PluginSource {
@@ -35,23 +47,13 @@ function parseSourceInput(input: string): PluginSource {
   return { kind: "marketplace", value: "cursor", name };
 }
 
-function renderReport(state: State, registry: Registry): string {
-  const tiers = MODEL_TIERS.map((tier) => `${tier}=${registry.modelTiers[tier]}`).join(", ");
-  const lines = [`Cursor plugin adapter. ${registry.plugins.length} plugin(s) installed. Models: ${tiers}`];
-  for (const item of state.loaded) {
-    const t = item.translation;
-    lines.push(`- ${item.installed.name} ${item.installed.commit ?? ""}: ${t.skills.length} skills, ${t.agents.length} agents, ${t.commands.length} commands, ${t.rules.length} rules, ${t.mcp.length} MCP, ${t.hooks.length} hooks. Trusted: ${item.installed.trusted}.`);
-  }
-  for (const skip of state.skipped) lines.push(`SKIPPED ${skip.kind} ${skip.id}: ${skip.reason}`);
-  return lines.join("\n");
-}
-
 export default Plugin.define({
   id: "cursor-plugins",
   async setup(ctx: Ctx) {
     let registry = await loadRegistry(ctx.storage);
     registry = { ...registry, modelTiers: loadTiers() };
-    const state: State = { loaded: [], skipped: [], owned: { skills: new Set(), agents: new Set(), commands: new Set(), mcp: new Set() }, rules: [], report: "" };
+    const state: State = { loaded: [], skipped: [], owned: { skills: new Set(), agents: new Set(), commands: new Set(), mcp: new Set() }, rules: [] };
+    const echo = createEchoQueue();
 
     async function rebuild(): Promise<void> {
       const loaded: Loaded[] = [];
@@ -76,15 +78,18 @@ export default Plugin.define({
         }
       }
       const workspace = ctx.location?.directory ?? process.cwd();
-      const files = walkFiles(workspace).map((file) => relative(workspace, file).replace(/\\/g, "/"));
-      const rules = selectRules(
-        loaded.map((item) => ({ name: item.installed.name, root: item.installed.root, rules: item.translation.rules })),
-        files,
-      );
+      const sources = loaded.map((item) => ({ name: item.installed.name, root: item.installed.root, rules: item.translation.rules }));
+      // The walk is synchronous and the workspace can be a home directory with a
+      // million files, so only scan when a glob rule actually needs the file list.
+      const scanned = needsFileList(sources) ? scanFiles(workspace, RULE_SCAN_LIMIT) : { files: [], truncated: false };
+      const files = scanned.files.map((file) => relative(workspace, file).replace(/\\/g, "/"));
+      const rules = selectRules(sources, files);
       state.loaded = loaded;
       state.skipped = [...skipped, ...rules.skipped];
+      if (scanned.truncated) {
+        state.skipped.push({ kind: "rule", id: workspace, reason: `glob rules were matched against the first ${RULE_SCAN_LIMIT} files only` });
+      }
       state.rules = rules.active;
-      state.report = renderReport(state, registry);
     }
 
     await rebuild();
@@ -155,35 +160,46 @@ export default Plugin.define({
 
     await ctx.command.transform((editor: any) => {
       const desired = new Set<string>();
+      const definitions = new Map<string, { description: string; template: string }>();
       for (const item of state.loaded) {
-        const names = new Set([...item.translation.commands.map((command) => command.name), ...entryCommands(item.installed.name)]);
-        for (const name of names) {
+        for (const name of commandNames(item)) {
           const command = item.translation.commands.find((entry) => entry.name === name);
-          const template = command?.template ?? `Load the ${name} skill with the skill tool, then follow it for $ARGUMENTS`;
-          desired.add(name);
-          editor.add({
-            name,
+          definitions.set(name, {
             description: command?.description ?? `Run the ${name} pstack skill`,
-            execute: async (input: any) => {
-              const text = String(input?.prompt?.text ?? "");
-              const args = text.replace(new RegExp(`^/${name}\\s*`), "").trim();
-              const expanded = template
-                .replace(/\$ARGUMENTS/g, args)
-                .replace(/\$(\d+)/g, (_, index: string) => args.split(/\s+/)[Number(index) - 1] ?? "");
-              await ctx.session.prompt({ ...input.prompt, sessionID: input.sessionID, text: expanded, delivery: input.delivery });
-            },
+            template: command?.template ?? `Load the ${name} skill with the skill tool, then follow it for $ARGUMENTS`,
           });
         }
+      }
+      for (const [name, definition] of definitions) {
+        desired.add(name);
+        editor.add({
+          name,
+          description: definition.description,
+          execute: async (input: any) => {
+            const text = String(input?.prompt?.text ?? "");
+            const args = text.replace(new RegExp(`^/${name}\\s*`), "").trim();
+            const expanded = definition.template
+              .replace(/\$ARGUMENTS/g, args)
+              .replace(/\$(\d+)/g, (_, index: string) => args.split(/\s+/)[Number(index) - 1] ?? "");
+            await ctx.session.prompt({ ...input.prompt, sessionID: input.sessionID, text: expanded, delivery: input.delivery });
+          },
+        });
       }
       desired.add("cursor-plugin");
       editor.add({
         name: "cursor-plugin",
         description: "Manage Cursor plugins installed in OpenCode",
         execute: async (input: any) => {
-          const args = String(input?.prompt?.text ?? "").replace(/^\/cursor-plugin\s*/, "").trim();
-          const [action, ...rest] = args.split(/\s+/);
+          const { action, rest } = parseCommandArgs(String(input?.prompt?.text ?? ""));
+          let text: string;
+          let description: string;
+          let changed = false;
           try {
-            if (action === "add" && rest.length) {
+            if (!action || action === "list") {
+              text = renderReport(state.loaded, state.skipped, registry.modelTiers);
+              description = "Installed Cursor plugins";
+            } else if (action === "add") {
+              if (!rest.length) throw new Error("usage: /cursor-plugin add <name|git:...|local:...>");
               const source = parseSourceInput(rest.join(" "));
               const resolved = await resolveSource(source);
               const manifest = parseManifest(resolved.root);
@@ -198,46 +214,77 @@ export default Plugin.define({
               registry = upsert(registry, installed);
               await saveRegistry(ctx.storage, registry);
               await rebuild();
-            } else if (action === "remove" && rest.length) {
-              const name = rest[0]!;
+              text = `Added ${installed.name}. Skills and agents are active. Run /cursor-plugin trust ${installed.name} to enable MCP servers and hooks.`;
+              description = `Added ${installed.name}`;
+              changed = true;
+            } else if (action === "remove") {
+              const name = rest[0];
+              if (!name) throw new Error("usage: /cursor-plugin remove <name>");
+              if (!registry.plugins.some((plugin) => plugin.name === name)) throw new Error(`plugin ${name} is not installed`);
               registry = remove(registry, name);
               clearCache(name);
               await saveRegistry(ctx.storage, registry);
               await rebuild();
-            } else if (action === "trust" && rest.length) {
-              registry = { version: 1, plugins: registry.plugins.map((plugin) => plugin.name === rest[0] ? { ...plugin, trusted: true } : plugin), modelTiers: registry.modelTiers };
+              text = `Removed ${name}.`;
+              description = `Removed ${name}`;
+              changed = true;
+            } else if (action === "trust") {
+              const name = rest[0];
+              if (!name) throw new Error("usage: /cursor-plugin trust <name>");
+              if (!registry.plugins.some((plugin) => plugin.name === name)) throw new Error(`plugin ${name} is not installed`);
+              registry = { ...registry, plugins: registry.plugins.map((plugin) => (plugin.name === name ? { ...plugin, trusted: true } : plugin)) };
               await saveRegistry(ctx.storage, registry);
               await rebuild();
+              text = `Trusted ${name}. MCP servers and hooks are active.`;
+              description = `Trusted ${name}`;
+              changed = true;
             } else if (action === "models") {
-              state.report = MODEL_TIERS.map((tier) => `${tier}: ${registry.modelTiers[tier]}`).join("\n");
-            } else if (action === "model" && rest.length >= 2) {
+              text = modelTierText(registry.modelTiers);
+              description = "Model tiers";
+            } else if (action === "model") {
+              if (rest.length < 2) throw new Error("usage: /cursor-plugin model <tier> <provider/model#variant>");
               const aliases: Record<string, string> = { high: "expert", medium: "daily", low: "cheap" };
               const name = aliases[rest[0]!] ?? rest[0]!;
               if (!isModelTier(name)) throw new Error(`unknown tier ${rest[0]}. Use expert, daily, or cheap.`);
-              const ref = rest.slice(1).join(" ");
-              parseModelRef(ref);
-              registry = { version: 1, plugins: registry.plugins, modelTiers: { ...registry.modelTiers, [name]: ref } };
+              const modelRef = rest.slice(1).join(" ");
+              parseModelRef(modelRef);
+              registry = { ...registry, modelTiers: { ...registry.modelTiers, [name]: modelRef } };
               saveTiers(registry.modelTiers);
               await saveRegistry(ctx.storage, registry);
               await rebuild();
+              text = `${name} model set to ${modelRef}. Rerun the session so agents reload with the new model.`;
+              description = `Model tier ${name} updated`;
+              changed = true;
             } else if (action === "update") {
               const targets = rest.length ? rest : registry.plugins.map((plugin) => plugin.name);
+              if (!targets.length) throw new Error("no plugins installed to update");
+              const updated: string[] = [];
               for (const name of targets) {
                 const plugin = registry.plugins.find((item) => item.name === name);
-                if (!plugin) continue;
+                if (!plugin) throw new Error(`plugin ${name} is not installed`);
                 const resolved = await resolveSource(plugin.source, true);
                 const manifest = parseManifest(resolved.root);
                 registry = upsert(registry, { ...plugin, root: resolved.root, commit: resolved.commit, manifestHash: manifestFingerprint(manifest, translate(resolved.root, manifest)) });
+                updated.push(name);
               }
               await saveRegistry(ctx.storage, registry);
               await rebuild();
+              text = `Updated ${updated.join(", ")}.`;
+              description = "Plugins updated";
+              changed = true;
+            } else {
+              text = USAGE;
+              description = "cursor-plugin usage";
             }
+          } catch (error) {
+            text = `cursor-plugin ${action ?? ""} failed: ${String(error)}`;
+            description = "cursor-plugin failed";
+          }
+          if (changed) {
             await reloadAll();
             await refreshHooks();
-          } catch (error) {
-            state.report = `cursor-plugin ${action ?? ""} failed: ${String(error)}`;
           }
-          await ctx.session.synthetic({ sessionID: input.sessionID, text: state.report });
+          await deliver(ctx, input, text, description, echo);
         },
       });
       state.owned.commands = desired;
@@ -264,6 +311,8 @@ export default Plugin.define({
       const names = state.loaded.map((item) => item.installed.name);
       const text = [adapterText(names), ...state.rules.map((rule) => rule.content)].join("\n\n");
       event.system.push({ type: "text", text });
+      const pending = echo.take(event.sessionID);
+      if (pending !== undefined) constrainEcho(event, pending);
     });
 
     async function refreshHooks(): Promise<void> {

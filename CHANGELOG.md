@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+## 0.1.2 - 2026-12-03
+
+### Fixed
+
+- `/cursor-plugin` output reaches the user instead of being lost or answered with unrelated work. OpenCode V2 has no UI-only message channel, so the report was posted as a synthetic message that started an agent turn with no task; the model improvised. The command now posts the plain report and its `context` hook makes that one turn a pure printer by removing every tool from the request and instructing the model to reproduce the text. Verified against the real command endpoint: the reply is byte-identical to the report and the turn makes zero tool calls.
+- Each action reports its own result. `models` used to write model tiers into the same field `list` printed from, so a later `list` showed tiers instead of plugins, and a failed command poisoned every later reply.
+- Unknown or incomplete actions print usage. `add`, `remove`, `trust`, `model`, and `update` reject a missing or unknown plugin name instead of silently doing nothing.
+- The plugin list counts registered commands, including entry commands such as `poteto-mode`, instead of always reporting zero.
+- Plugin setup no longer walks the whole workspace unless a rule with globs needs the file list. The scan is synchronous, so a home-directory workspace blocked the server for about 75 seconds per setup, which stalled the event stream, made the client restart the service, and interrupted running work. The scan is also capped at 20,000 files.
+
 ## 0.1.1 - 2026-12-02
 
 ### Added

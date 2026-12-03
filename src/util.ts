@@ -33,7 +33,8 @@ export function parseFrontmatter(text: string): Frontmatter {
   return { data, body };
 }
 
-function visit(path: string, out: string[]): void {
+function visit(path: string, out: string[], limit: number): void {
+  if (out.length >= limit) return;
   let isDirectory: boolean;
   try {
     isDirectory = statSync(path).isDirectory();
@@ -52,15 +53,29 @@ function visit(path: string, out: string[]): void {
     return;
   }
   for (const name of names) {
+    if (out.length >= limit) return;
     if (name === "node_modules" || name === ".git") continue;
-    visit(join(path, name), out);
+    visit(join(path, name), out, limit);
   }
 }
 
+export interface FileScan {
+  readonly files: string[];
+  readonly truncated: boolean;
+}
+
+/**
+ * Walks a tree and stops after `limit` files. The walk is synchronous, so callers
+ * that run on a shared event loop must pass a limit.
+ */
+export function scanFiles(root: string, limit: number): FileScan {
+  const files: string[] = [];
+  visit(root, files, limit);
+  return { files, truncated: files.length >= limit };
+}
+
 export function walkFiles(root: string): string[] {
-  const out: string[] = [];
-  visit(root, out);
-  return out;
+  return scanFiles(root, Number.POSITIVE_INFINITY).files;
 }
 
 function globToRegex(pattern: string): RegExp {

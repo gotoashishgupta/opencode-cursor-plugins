@@ -16,7 +16,8 @@ import {
   resolveSource,
 } from "../src/sources.js";
 import { translate, translateMcp, translateHooks } from "../src/translate.js";
-import { expandPattern, expandPatterns, sha256, slug, walkFiles } from "../src/util.js";
+import { expandPattern, expandPatterns, scanFiles, sha256, slug, walkFiles } from "../src/util.js";
+import { needsFileList, selectRules } from "../src/rules.js";
 import type { CursorManifest } from "../src/types.js";
 
 function temp(): string {
@@ -117,6 +118,28 @@ describe("registry edges", () => {
   });
 });
 
+describe("rule activation", () => {
+  const root = "/plugin";
+  const rule = (over: Record<string, unknown>) => ({ id: "r", path: `${root}/rules/r.mdc`, content: "body", alwaysApply: false, globs: [], ...over });
+
+  test("asks for the file list only when a glob rule needs it", () => {
+    expect(needsFileList([])).toBe(false);
+    expect(needsFileList([{ name: "p", root, rules: [rule({ alwaysApply: true })] }])).toBe(false);
+    expect(needsFileList([{ name: "p", root, rules: [rule({ globs: ["src/**/*.ts"] })] }])).toBe(true);
+    expect(needsFileList([{ name: "p", root, rules: [rule({ globs: [] })] }])).toBe(false);
+  });
+
+  test("always-on rules activate without a file list, glob rules do not", () => {
+    const alwaysOn = rule({ id: "on", alwaysApply: true });
+    const globbed = rule({ id: "glob", globs: ["src/**/*.ts"] });
+    const { active, skipped } = selectRules([{ name: "p", root, rules: [alwaysOn, globbed] }], []);
+    expect(active).toHaveLength(1);
+    expect(active[0]!.content).toContain("body");
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0]!.reason).toContain("src/**/*.ts");
+  });
+});
+
 describe("utility edges", () => {
   test("handles glob stars, question marks, and backslashes", () => {
     expect(walkFiles(join(temp(), "missing"))).toEqual([]);
@@ -135,6 +158,17 @@ describe("utility edges", () => {
     expect(expandPattern(root, "*.md")).toEqual([]);
     expect(walkFiles(join(root, "src", "a.ts"))).toEqual([join(root, "src", "a.ts")]);
     expect(expandPatterns(root, ["src/*.ts", "src/*.ts"])).toHaveLength(1);
+  });
+
+  test("stops a file scan at the limit and reports it as partial", () => {
+    const root = temp();
+    for (const name of ["a.md", "b.md", "c.md"]) write(join(root, name), "x");
+    const full = scanFiles(root, 100);
+    expect(full.truncated).toBe(false);
+    expect(full.files).toHaveLength(3);
+    const capped = scanFiles(root, 2);
+    expect(capped.truncated).toBe(true);
+    expect(capped.files).toHaveLength(2);
   });
 
   test("walks past entries it cannot stat, such as a dangling symlink", () => {

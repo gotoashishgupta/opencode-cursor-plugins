@@ -1,6 +1,6 @@
 {
   "name": "opencode-cursor-plugins",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Install Cursor plugins as first-class OpenCode skills, agents, commands, rules, MCP servers, and hooks.",
   "type": "module",
   "license": "Apache-2.0",

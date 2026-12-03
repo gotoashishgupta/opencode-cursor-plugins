@@ -13,6 +13,11 @@ interface RuleSource {
   readonly rules: readonly RuleFile[];
 }
 
+/** True when at least one rule needs the workspace file list to decide activation. */
+export function needsFileList(sources: readonly RuleSource[]): boolean {
+  return sources.some((source) => source.rules.some((rule) => !rule.alwaysApply && rule.globs.length > 0));
+}
+
 export function selectRules(sources: readonly RuleSource[], files: readonly string[]): { active: RuleForContext[]; skipped: SkippedItem[] } {
   const active: RuleForContext[] = [];
   const skipped: SkippedItem[] = [];
