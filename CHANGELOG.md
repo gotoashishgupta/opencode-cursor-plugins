@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+## 0.1.3 - 2026-12-03
+
+### Added
+
+- Publish every release to GitHub Packages as `@gotoashishgupta/opencode-cursor-plugins` in addition to npm. The repository page lists GitHub Packages only, so a package published to npm alone leaves its Packages section empty. npm stays the install path, because the GitHub Packages mirror needs authentication to install.
+
 ## 0.1.2 - 2026-12-03
 
 ### Fixed
