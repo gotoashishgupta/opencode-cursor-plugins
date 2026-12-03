@@ -38,7 +38,7 @@
   },
   "scripts": {
     "test": "bun test",
-    "test:coverage": "node scripts/check-coverage.mjs",
+    "test:coverage": "bun scripts/check-coverage.mjs",
     "typecheck": "tsc --noEmit",
     "check": "bun run test:coverage && bun run typecheck"
   }

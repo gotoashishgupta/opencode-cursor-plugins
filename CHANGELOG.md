@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file. The format foll
 
 ## Unreleased
 
+### Security
+
+- Pin every GitHub Action to a full commit SHA, in both `ci.yml` and `release.yml`. A tag can be moved, so a mutable ref did not pin the code that ran.
+- Install dependencies with `--ignore-scripts` in CI and release, so a package lifecycle script cannot run in the build. Verified with a clean install: `bun install --frozen-lockfile --ignore-scripts` installs all 265 packages and the check gate passes.
+- Install a pinned npm version instead of `npm@latest`, so the publisher cannot change under the release.
+- Resolve `git` and `bash` from fixed absolute paths instead of PATH, so a writable PATH entry cannot choose the binary the plugin runs.
+- Run Cursor hooks with a fixed PATH of system directories only.
+
+### Changed
+
+- Read frontmatter keys by scanning for the first colon instead of matching a regular expression. The parser no longer depends on a backtracking pattern, and a value keeps any colons after the first.
+- Run the coverage gate with Bun, so it spawns its own interpreter by absolute path.
+
 ## 0.1.3 - 2026-12-03
 
 ### Added

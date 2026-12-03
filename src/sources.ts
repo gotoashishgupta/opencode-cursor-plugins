@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { slug } from "./util.js";
+import { slug, firstExisting } from "./util.js";
 import type { PluginSource } from "./types.js";
 
 const DEFAULT_MARKETPLACE = "https://raw.githubusercontent.com/cursor/plugins/main/.cursor-plugin/marketplace.json";
@@ -16,8 +16,11 @@ export interface ResolvedSource {
   readonly commit?: string;
 }
 
+/** Fixed locations so a writable PATH entry cannot supply the git binary. */
+const GIT_PATHS = ["/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git", "/bin/git"];
+
 function git(args: string[], cwd?: string): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  return execFileSync(firstExisting(GIT_PATHS), args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
 export interface GitSpec {

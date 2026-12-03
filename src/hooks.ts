@@ -1,15 +1,23 @@
 import { execFileSync } from "node:child_process";
+import { firstExisting } from "./util.js";
 import type { HookFile } from "./types.js";
 
 type Ctx = any;
 
+/** Fixed locations so a writable PATH entry cannot supply the shell binary. */
+const BASH_PATHS = ["/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"];
+
+/** Hooks run with these directories only, so their commands resolve from system paths. */
+const HOOK_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+
 function runHook(hook: HookFile, payload: Record<string, unknown>, projectDir: string): Record<string, unknown> {
   const env = {
     ...process.env,
+    PATH: HOOK_PATH,
     CURSOR_PLUGIN_ROOT: hook.pluginRoot,
     CURSOR_PROJECT_DIR: projectDir,
   };
-  const stdout = execFileSync("bash", ["-c", hook.command], {
+  const stdout = execFileSync(firstExisting(BASH_PATHS), ["-c", hook.command], {
     env,
     input: JSON.stringify(payload),
     encoding: "utf8",

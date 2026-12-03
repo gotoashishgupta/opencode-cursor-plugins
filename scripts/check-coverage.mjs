@@ -2,9 +2,14 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
+if (!process.versions.bun) {
+  console.error("Run the coverage gate with Bun: bun scripts/check-coverage.mjs");
+  process.exit(1);
+}
+
 const dir = join(process.cwd(), "coverage");
 rmSync(dir, { recursive: true, force: true });
-const output = execFileSync("bun", ["test", "--coverage", "--coverage-reporter=lcov", "--coverage-dir=coverage"], {
+const output = execFileSync(process.execPath, ["test", "--coverage", "--coverage-reporter=lcov", "--coverage-dir=coverage"], {
   encoding: "utf8",
   stdio: ["ignore", "pipe", "inherit"],
 });

@@ -19,10 +19,11 @@ export function parseFrontmatter(text: string): Frontmatter {
   for (const line of head.split("\n")) {
     if (!line.trim() || line.trimStart().startsWith("#")) continue;
     const indent = line.length - line.trimStart().length;
-    const match = line.trim().match(/^([^:]+):\s*(.*)$/);
-    if (!match) continue;
-    const key = match[1]!.trim().replace(/^["']|["']$/g, "");
-    const value = match[2]!.trim().replace(/^["']|["']$/g, "");
+    const trimmed = line.trim();
+    const separator = trimmed.indexOf(":");
+    if (separator < 1) continue;
+    const key = trimmed.slice(0, separator).trim().replace(/^["']|["']$/g, "");
+    const value = trimmed.slice(separator + 1).trim().replace(/^["']|["']$/g, "");
     if (indent === 0) {
       section = key;
       data[key] = value;
@@ -76,6 +77,15 @@ export function scanFiles(root: string, limit: number): FileScan {
 
 export function walkFiles(root: string): string[] {
   return scanFiles(root, Number.POSITIVE_INFINITY).files;
+}
+
+/**
+ * Returns the first path that exists. Callers pass fixed locations so a writable
+ * PATH entry cannot choose which binary runs.
+ */
+export function firstExisting(paths: readonly string[]): string {
+  for (const path of paths) if (existsSync(path)) return path;
+  throw new Error(`none of these paths exist: ${paths.join(", ")}`);
 }
 
 function globToRegex(pattern: string): RegExp {

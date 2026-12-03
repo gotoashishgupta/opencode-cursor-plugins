@@ -16,7 +16,7 @@ import {
   resolveSource,
 } from "../src/sources.js";
 import { translate, translateMcp, translateHooks } from "../src/translate.js";
-import { expandPattern, expandPatterns, scanFiles, sha256, slug, walkFiles } from "../src/util.js";
+import { expandPattern, expandPatterns, firstExisting, parseFrontmatter, scanFiles, sha256, slug, walkFiles } from "../src/util.js";
 import { needsFileList, selectRules } from "../src/rules.js";
 import type { CursorManifest } from "../src/types.js";
 
@@ -169,6 +169,20 @@ describe("utility edges", () => {
     const capped = scanFiles(root, 2);
     expect(capped.truncated).toBe(true);
     expect(capped.files).toHaveLength(2);
+  });
+
+  test("resolves a binary from fixed paths and rejects a list with no match", () => {
+    expect(firstExisting(["/definitely/not/here", process.execPath])).toBe(process.execPath);
+    expect(() => firstExisting(["/definitely/not/here"])).toThrow("none of these paths exist");
+  });
+
+  test("splits frontmatter on the first colon and keeps later colons in the value", () => {
+    const parsed = parseFrontmatter("---\nname: demo\nurl: https://example.test/a\nnested:\n  key: value\n  bad: x\n---\nbody");
+    expect(parsed.data.name).toBe("demo");
+    expect(parsed.data.url).toBe("https://example.test/a");
+    expect(parsed.data["nested.key"]).toBe("value");
+    expect(parsed.data["nested.bad"]).toBe("x");
+    expect(parsed.body).toBe("body");
   });
 
   test("walks past entries it cannot stat, such as a dangling symlink", () => {
